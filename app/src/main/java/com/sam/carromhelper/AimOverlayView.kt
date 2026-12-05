@@ -1,6 +1,5 @@
 package com.sam.carromhelper
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -8,79 +7,52 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.RectF
-import android.view.MotionEvent
 import android.view.View
 import kotlin.math.acos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
+/**
+ * طبقة رسم فقط: لا تستقبل اللمس أبداً (FLAG_NOT_TOUCHABLE).
+ * جميع الحسابات الهندسية تتم في recalculate() عند تغير المواقع، وليس داخل onDraw().
+ */
 class AimOverlayView(context: Context) : View(context) {
-
-    enum class Mode { PLAY, AIM, CALIBRATE }
 
     private val dp = resources.displayMetrics.density
     private val prefs = context.getSharedPreferences("carrom_aim", Context.MODE_PRIVATE)
 
-    private val striker = PointF()
-    private val target = PointF()
-    private val pocket = PointF()
-    private val boardTL = PointF()
-    private val boardBR = PointF()
+    val striker = PointF()
+    val target = PointF()
+    val pocket = PointF()
+    val boardTL = PointF()
+    val boardBR = PointF()
     private val board = RectF()
-
-    private val aimHandles = arrayOf(striker, target, pocket)
-    private val calHandles = arrayOf(boardTL, boardBR)
-
-    private var boardReady = false
-    private var pointsReady = false
-
-    var boardRect: RectF
-        get() = RectF(board)
-        set(value) {
-            boardTL.set(value.left, value.top)
-            boardBR.set(value.right, value.bottom)
-            syncBoard()
-            boardReady = true
-            invalidate()
-        }
 
     var showGuideLines = true
     var showBankShot = true
     var showBoardFrame = false
-    var handleRadius = 10f * dp
     var contactOffset = 0f
 
-    var mode: Mode = Mode.AIM
-        set(value) {
-            field = value
-            active = null
-            activePointerId = -1
-            invalidate()
-        }
+    private var initialized = false
 
-    private var active: PointF? = null
-    private var activePointerId = -1
-    private var grabDx = 0f
-    private var grabDy = 0f
-    private val touchRadius = 26f * dp
-
+    // ───────── الأقلام ─────────
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(150, 255, 255, 255)
+        color = Color.argb(140, 255, 255, 255)
         strokeWidth = 1.5f * dp
         style = Paint.Style.STROKE
     }
 
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.CYAN
-        strokeWidth = 2f * dp
+        strokeWidth = 2.2f * dp
         style = Paint.Style.STROKE
         pathEffect = DashPathEffect(floatArrayOf(8f * dp, 6f * dp), 0f)
     }
 
     private val aimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.GREEN
-        strokeWidth = 2f * dp
+        strokeWidth = 2.5f * dp
         style = Paint.Style.STROKE
     }
 
@@ -90,7 +62,10 @@ class AimOverlayView(context: Context) : View(context) {
         style = Paint.Style.STROKE
     }
 
-    private val pointPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f * dp
+    }
 
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -98,67 +73,76 @@ class AimOverlayView(context: Context) : View(context) {
         setShadowLayer(3f * dp, 0f, 0f, Color.BLACK)
     }
 
+    // ───────── نتائج محسوبة مسبقاً ─────────
     private val ghost = PointF()
     private var ghostOk = false
     private var dirX = 0f
     private var dirY = 0f
     private var cutDeg = 0f
-    private var lastDeg = -1
+    private var angleCol = Color.GREEN
     private var degText = ""
+    private var cachedSr = 0f
+    private var cachedPr = 0f
 
     private val bankPts = FloatArray(8)
     private val bankLen = FloatArray(4)
     private val bankOk = BooleanArray(4)
+    private var bestBank = -1
+
+    fun ensureInitialized(screenW: Int, screenH: Int) {
+        if (initialized || screenW <= 0 || screenH <= 0) return
+        if (!loadBoard(screenW, screenH)) {
+            val side = screenW * 0.87f
+            val cx = screenW / 2f
+            val cy = screenH * 0.43f
+            boardTL.set(cx - side / 2f, cy - side / 2f)
+            boardBR.set(cx + side / 2f, cy + side / 2f)
+        }
+        syncBoard()
+        val bw = board.width()
+        striker.set(board.centerX(), board.bottom - bw * 0.11f)
+        target.set(board.centerX(), board.centerY())
+        pocket.set(board.left + bw * 0.05f, board.top + bw * 0.05f)
+        initialized = true
+        recalculate()
+    }
+
+    fun updateBoardCorners(tlX: Float, tlY: Float, brX: Float, brY: Float, save: Boolean = false) {
+        boardTL.set(tlX, tlY)
+        boardBR.set(brX, brY)
+        syncBoard()
+        if (save) saveBoard()
+        recalculate()
+        invalidate()
+    }
+
+    fun updateHandles(sX: Float, sY: Float, tX: Float, tY: Float, pX: Float, pY: Float) {
+        striker.set(sX, sY)
+        target.set(tX, tY)
+        pocket.set(pX, pY)
+        recalculate()
+        invalidate()
+    }
 
     fun applyRemoteConfig(
         rect: RectF?,
         guideLines: Boolean,
         bankShot: Boolean,
         lineColor: Int,
-        reflectionColor: Int,
-        radius: Float
+        reflectionColor: Int
     ) {
         post {
-            rect?.takeIf { it.width() > 50f && it.height() > 50f }?.let { boardRect = it }
+            rect?.takeIf { it.width() > 50f && it.height() > 50f }?.let {
+                boardTL.set(it.left, it.top)
+                boardBR.set(it.right, it.bottom)
+                syncBoard()
+            }
             showGuideLines = guideLines
             showBankShot = bankShot
             linePaint.color = lineColor
             reflectionPaint.color = reflectionColor
-            if (radius > 0f) handleRadius = radius
+            recalculate()
             invalidate()
-        }
-    }
-
-    fun resetBoard() {
-        prefs.edit().clear().apply()
-        boardReady = false
-        pointsReady = false
-        if (width > 0 && height > 0) onSizeChanged(width, height, width, height)
-        invalidate()
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        if (w <= 0 || h <= 0) return
-
-        if (!boardReady) {
-            if (!loadBoard(w, h)) {
-                val side = w * 0.87f
-                val cx = w / 2f
-                val cy = h * 0.43f
-                boardTL.set(cx - side / 2f, cy - side / 2f)
-                boardBR.set(cx + side / 2f, cy + side / 2f)
-            }
-            syncBoard()
-            boardReady = true
-        }
-
-        if (!pointsReady) {
-            val bw = board.width()
-            striker.set(board.centerX(), board.bottom - bw * 0.11f)
-            target.set(board.centerX(), board.centerY())
-            pocket.set(board.left + bw * 0.05f, board.top + bw * 0.05f)
-            pointsReady = true
         }
     }
 
@@ -170,12 +154,14 @@ class AimOverlayView(context: Context) : View(context) {
     }
 
     private fun saveBoard() {
-        if (width <= 0 || height <= 0) return
+        val w = resources.displayMetrics.widthPixels
+        val h = resources.displayMetrics.heightPixels
+        if (w <= 0 || h <= 0) return
         prefs.edit()
-            .putFloat("l", board.left / width)
-            .putFloat("t", board.top / height)
-            .putFloat("r", board.right / width)
-            .putFloat("b", board.bottom / height)
+            .putFloat("l", board.left / w)
+            .putFloat("t", board.top / h)
+            .putFloat("r", board.right / w)
+            .putFloat("b", board.bottom / h)
             .apply()
     }
 
@@ -188,40 +174,6 @@ class AimOverlayView(context: Context) : View(context) {
 
     private fun contact(): Float =
         if (contactOffset > 0f) contactOffset else board.width() * 0.049f
-
-    private fun strikerR(): Float = contact() * 0.56f
-    private fun pieceR(): Float = contact() - strikerR()
-
-    private fun computeShot() {
-        val vx = pocket.x - target.x
-        val vy = pocket.y - target.y
-        val d = hypot(vx, vy)
-        if (d < 1f) {
-            ghostOk = false
-            return
-        }
-        dirX = vx / d
-        dirY = vy / d
-        val c = contact()
-        ghost.set(target.x - dirX * c, target.y - dirY * c)
-        ghostOk = true
-
-        val ix = ghost.x - striker.x
-        val iy = ghost.y - striker.y
-        val il = hypot(ix, iy)
-        cutDeg = if (il < 1f) {
-            0f
-        } else {
-            val cos = ((ix * dirX + iy * dirY) / il).coerceIn(-1f, 1f)
-            Math.toDegrees(acos(cos.toDouble())).toFloat()
-        }
-    }
-
-    private fun angleColor(deg: Float): Int = when {
-        deg <= 60f -> Color.GREEN
-        deg <= 80f -> Color.rgb(255, 165, 0)
-        else -> Color.RED
-    }
 
     private fun distToSegment(
         px: Float, py: Float,
@@ -236,73 +188,50 @@ class AimOverlayView(context: Context) : View(context) {
         return hypot(px - (ax + t * abx), py - (ay + t * aby))
     }
 
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        if (!boardReady) return
-
-        val editing = mode != Mode.PLAY
-        if (editing) canvas.drawColor(Color.argb(28, 0, 0, 0))
-
-        if (editing || showBoardFrame) {
-            framePaint.strokeWidth = (if (mode == Mode.CALIBRATE) 3f else 1.5f) * dp
-            canvas.drawRect(board, framePaint)
+    /** يعيد حساب Ghost Ball وزاوية القطع ومسارات الارتداد عند تغيير المواقع فقط */
+    fun recalculate() {
+        val vx = pocket.x - target.x
+        val vy = pocket.y - target.y
+        val d = hypot(vx, vy)
+        if (d < 1f) {
+            ghostOk = false
+            bestBank = -1
+            return
         }
 
-        if (mode != Mode.CALIBRATE) {
-            computeShot()
-            if (ghostOk) {
-                if (showGuideLines) drawGuides(canvas)
-                if (showBankShot) drawBankShots(canvas)
-            }
-        }
-
-        when (mode) {
-            Mode.AIM -> {
-                drawHandle(canvas, striker, Color.GREEN)
-                drawHandle(canvas, target, Color.RED)
-                drawHandle(canvas, pocket, Color.YELLOW)
-            }
-            Mode.CALIBRATE -> {
-                drawHandle(canvas, boardTL, Color.WHITE)
-                drawHandle(canvas, boardBR, Color.WHITE)
-            }
-            Mode.PLAY -> {
-                drawDot(canvas, striker, Color.GREEN)
-                drawDot(canvas, target, Color.RED)
-                drawDot(canvas, pocket, Color.YELLOW)
-            }
-        }
-    }
-
-    private fun drawGuides(canvas: Canvas) {
-        val col = angleColor(cutDeg)
-        val sr = strikerR()
-        val pr = pieceR()
-
-        canvas.drawLine(target.x, target.y, pocket.x, pocket.y, linePaint)
-
-        aimPaint.color = col
-        canvas.drawLine(striker.x, striker.y, ghost.x, ghost.y, aimPaint)
-
-        pointPaint.style = Paint.Style.STROKE
-        pointPaint.strokeWidth = 1.5f * dp
-        pointPaint.color = col
-        canvas.drawCircle(ghost.x, ghost.y, sr, pointPaint)
-        pointPaint.color = Color.argb(200, 255, 255, 255)
-        canvas.drawCircle(target.x, target.y, pr, pointPaint)
-
-        val deg = cutDeg.toInt()
-        if (deg != lastDeg) {
-            lastDeg = deg
-            degText = "${deg}°"
-        }
-        textPaint.color = col
-        canvas.drawText(degText, ghost.x + sr + 4f * dp, ghost.y - sr, textPaint)
-    }
-
-    private fun drawBankShots(canvas: Canvas) {
+        dirX = vx / d
+        dirY = vy / d
         val c = contact()
-        val inset = strikerR()
+        cachedSr = c * 0.56f
+        cachedPr = c - cachedSr
+
+        ghost.set(target.x - dirX * c, target.y - dirY * c)
+        ghostOk = true
+
+        val ix = ghost.x - striker.x
+        val iy = ghost.y - striker.y
+        val il = hypot(ix, iy)
+        cutDeg = if (il < 1f) {
+            0f
+        } else {
+            val cos = ((ix * dirX + iy * dirY) / il).coerceIn(-1f, 1f)
+            Math.toDegrees(acos(cos.toDouble())).toFloat()
+        }
+
+        angleCol = when {
+            cutDeg <= 60f -> Color.GREEN
+            cutDeg <= 80f -> Color.rgb(255, 165, 0)
+            else -> Color.RED
+        }
+        degText = "${cutDeg.toInt()}°"
+
+        computeBankShots(c, cachedSr)
+    }
+
+    private fun computeBankShots(c: Float, inset: Float) {
+        bestBank = -1
+        for (i in 0..3) bankOk[i] = false
+
         val l = board.left + inset
         val r = board.right - inset
         val t = board.top + inset
@@ -315,9 +244,7 @@ class AimOverlayView(context: Context) : View(context) {
         if (sx <= l || sx >= r || sy <= t || sy >= b) return
         if (gx <= l || gx >= r || gy <= t || gy >= b) return
 
-        var best = -1
         for (i in 0..3) {
-            bankOk[i] = false
             var bx = 0f
             var by = 0f
             when (i) {
@@ -355,91 +282,47 @@ class AimOverlayView(context: Context) : View(context) {
             bankPts[2 * i] = bx
             bankPts[2 * i + 1] = by
             bankLen[i] = len
-            if (best < 0 || len < bankLen[best]) best = i
+            if (bestBank < 0 || len < bankLen[bestBank]) bestBank = i
         }
-        if (best < 0) return
+    }
 
-        for (i in 0..3) {
-            if (!bankOk[i]) continue
-            val bx = bankPts[2 * i]
-            val by = bankPts[2 * i + 1]
-            reflectionPaint.alpha = if (i == best) 255 else 80
-            canvas.drawLine(sx, sy, bx, by, reflectionPaint)
-            canvas.drawLine(bx, by, gx, gy, reflectionPaint)
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (!initialized) return
+
+        if (showBoardFrame) {
+            canvas.drawRect(board, framePaint)
         }
-        reflectionPaint.alpha = 255
-        canvas.drawCircle(bankPts[2 * best], bankPts[2 * best + 1], 4f * dp, reflectionPaint)
-    }
 
-    private fun drawHandle(canvas: Canvas, p: PointF, color: Int) {
-        pointPaint.style = Paint.Style.FILL
-        pointPaint.color = Color.argb(140, Color.red(color), Color.green(color), Color.blue(color))
-        canvas.drawCircle(p.x, p.y, handleRadius, pointPaint)
+        if (!ghostOk) return
 
-        pointPaint.style = Paint.Style.STROKE
-        pointPaint.strokeWidth = 1.5f * dp
-        pointPaint.color = Color.WHITE
-        canvas.drawCircle(p.x, p.y, handleRadius, pointPaint)
-    }
+        if (showGuideLines) {
+            canvas.drawLine(target.x, target.y, pocket.x, pocket.y, linePaint)
 
-    private fun drawDot(canvas: Canvas, p: PointF, color: Int) {
-        pointPaint.style = Paint.Style.FILL
-        pointPaint.color = color
-        canvas.drawCircle(p.x, p.y, handleRadius * 0.3f, pointPaint)
-    }
+            aimPaint.color = angleCol
+            canvas.drawLine(striker.x, striker.y, ghost.x, ghost.y, aimPaint)
 
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (mode == Mode.PLAY) return false
+            circlePaint.color = angleCol
+            canvas.drawCircle(ghost.x, ghost.y, cachedSr, circlePaint)
 
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                val handles = if (mode == Mode.CALIBRATE) calHandles else aimHandles
-                var best: PointF? = null
-                var bestDist = touchRadius
-                for (p in handles) {
-                    val d = hypot(event.x - p.x, event.y - p.y)
-                    if (d <= bestDist) {
-                        bestDist = d
-                        best = p
-                    }
-                }
-                active = best
-                if (best == null) return false
-                activePointerId = event.getPointerId(0)
-                grabDx = best.x - event.x
-                grabDy = best.y - event.y
-                return true
-            }
+            circlePaint.color = Color.argb(200, 255, 255, 255)
+            canvas.drawCircle(target.x, target.y, cachedPr, circlePaint)
 
-            MotionEvent.ACTION_MOVE -> {
-                val p = active ?: return false
-                val i = event.findPointerIndex(activePointerId)
-                if (i < 0) return false
-                p.x = (event.getX(i) + grabDx).coerceIn(0f, width.toFloat())
-                p.y = (event.getY(i) + grabDy).coerceIn(0f, height.toFloat())
-                if (mode == Mode.CALIBRATE) syncBoard()
-                invalidate()
-                return true
-            }
-
-            MotionEvent.ACTION_POINTER_UP -> {
-                if (event.getPointerId(event.actionIndex) == activePointerId) endDrag()
-                return true
-            }
-
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val had = active != null
-                endDrag()
-                return had
-            }
+            textPaint.color = angleCol
+            canvas.drawText(degText, ghost.x + cachedSr + 4f * dp, ghost.y - cachedSr, textPaint)
         }
-        return false
-    }
 
-    private fun endDrag() {
-        if (active != null && mode == Mode.CALIBRATE) saveBoard()
-        active = null
-        activePointerId = -1
+        if (showBankShot && bestBank >= 0) {
+            for (i in 0..3) {
+                if (!bankOk[i]) continue
+                val bx = bankPts[2 * i]
+                val by = bankPts[2 * i + 1]
+                reflectionPaint.alpha = if (i == bestBank) 255 else 80
+                canvas.drawLine(striker.x, striker.y, bx, by, reflectionPaint)
+                canvas.drawLine(bx, by, ghost.x, ghost.y, reflectionPaint)
+            }
+            reflectionPaint.alpha = 255
+            canvas.drawCircle(bankPts[2 * bestBank], bankPts[2 * bestBank + 1], 4f * dp, reflectionPaint)
+        }
     }
 }
