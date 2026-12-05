@@ -130,37 +130,26 @@ class OverlayService : Service() {
 
     // ✅ إصلاح: إنشاء params جديد بدلاً من تعديل flags مباشرة
     private fun applyMode(newMode: AimOverlayView.Mode) {
-        mode = newMode
-        aimView.mode = newMode
-        val touchable = newMode != AimOverlayView.Mode.PLAY
+    mode = newMode
+    aimView.mode = newMode
+    val touchable = newMode != AimOverlayView.Mode.PLAY
 
-        val newFlags = if (touchable) {
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-        } else {
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-        }
-
-        aimParams = WindowManager.LayoutParams(aimParams).apply {
-            flags = newFlags
-            alpha = if (touchable) 1f else 0.8f
-        }
-
-        if (added) {
-            try {
-                wm.updateViewLayout(aimView, aimParams)
-            } catch (_: Exception) {
-            }
-        }
-        updateNotification()
+    // ✅ تعديل flags و alpha مباشرة (لأن aimParams أصبح var)
+    if (touchable) {
+        aimParams.flags = aimParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+    } else {
+        aimParams.flags = aimParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
     }
+    aimParams.alpha = if (touchable) 1f else 0.8f
 
+    if (added) {
+        try {
+            wm.updateViewLayout(aimView, aimParams)
+        } catch (_: Exception) {
+        }
+    }
+    updateNotification()
+}
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
