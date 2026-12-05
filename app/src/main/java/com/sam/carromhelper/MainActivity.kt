@@ -11,15 +11,12 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 120, 48, 48)
         }
-
         val btnStart = Button(this).apply {
             text = "تشغيل المسطرة العائمة"
             setOnClickListener {
@@ -29,7 +26,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-
         val btnStop = Button(this).apply {
             text = "إيقاف المسطرة العائمة"
             setOnClickListener {
@@ -37,7 +33,6 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(context, "تم الإيقاف", Toast.LENGTH_SHORT).show()
             }
         }
-
         val btnSync = Button(this).apply {
             text = "تحديث الإعدادات من GitHub الآن"
             setOnClickListener {
@@ -48,7 +43,6 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(context, "جاري سحب آخر إعدادات...", Toast.LENGTH_SHORT).show()
             }
         }
-
         layout.addView(btnStart)
         layout.addView(btnStop)
         layout.addView(btnSync)
