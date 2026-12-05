@@ -20,7 +20,7 @@ class OverlayService : Service() {
     companion object {
         const val ACTION_RELOAD_CONFIG = "com.sam.carromhelper.RELOAD_CONFIG"
         private const val CONFIG_URL =
-            "https://raw.githubusercontent.com/YOUR_USER/YOUR_REPO/main/config.json"
+            "https://raw.githubusercontent.com/Akiea7/carrom-aim-overlay/main/config.json"
     }
 
     private lateinit var windowManager: WindowManager
@@ -44,6 +44,7 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.MATCH_PARENT,
             layoutFlag,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
@@ -74,10 +75,10 @@ class OverlayService : Service() {
                 val rectObj = json.optJSONObject("boardRect")
                 val newRect = rectObj?.let {
                     RectF(
-                        it.optDouble("left", 90.0).toFloat(),
-                        it.optDouble("top", 580.0).toFloat(),
-                        it.optDouble("right", 990.0).toFloat(),
-                        it.optDouble("bottom", 1480.0).toFloat()
+                        it.optDouble("left", 70.0).toFloat(),
+                        it.optDouble("top", 560.0).toFloat(),
+                        it.optDouble("right", 1010.0).toFloat(),
+                        it.optDouble("bottom", 1500.0).toFloat()
                     )
                 }
 
