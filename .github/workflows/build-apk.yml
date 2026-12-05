@@ -13,21 +13,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Use preinstalled JDK 17
-        run: |
-          java -version
-          export JAVA_HOME=$(dirname $(dirname $(readlink -f $(which java))))
-          echo "JAVA_HOME=$JAVA_HOME" >> $GITHUB_ENV
-
-      - name: Install Gradle & Build APK
+      - name: Install JDK 17 and Gradle & Build APK
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y gradle
-          if [ ! -f ./gradlew ]; then
-            gradle wrapper --gradle-version 8.7 --distribution-type bin
-          fi
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          sudo apt-get install -y openjdk-17-jdk gradle
+          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+          export PATH=$JAVA_HOME/bin:$PATH
+          java -version
+          gradle assembleDebug --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
