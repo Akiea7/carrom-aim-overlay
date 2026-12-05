@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.provider.Settings
@@ -23,7 +24,6 @@ class OverlayController(private val context: Context) {
     private val button = TextView(context)
 
     private var added = false
-    // نبدأ بوضع PLAY حتى لا يحجب اللمس عند التشغيل، وبلمسة واحدة تفتح وضع AIM
     private var mode = AimOverlayView.Mode.PLAY
 
     @Suppress("DEPRECATION")
@@ -41,7 +41,6 @@ class OverlayController(private val context: Context) {
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
         PixelFormat.TRANSLUCENT
     ).apply {
@@ -56,33 +55,34 @@ class OverlayController(private val context: Context) {
         }
     }
 
-    private val btnSize = (58 * dp).toInt()
+    private val btnWidth = (76 * dp).toInt()
+    private val btnHeight = (44 * dp).toInt()
 
     private val btnParams = WindowManager.LayoutParams(
-        btnSize,
-        btnSize,
+        btnWidth,
+        btnHeight,
         overlayType,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.START
         x = (16 * dp).toInt()
-        y = (250 * dp).toInt()
-        alpha = 0.8f
+        y = (140 * dp).toInt()
+        alpha = 0.9f
     }
 
     init {
         button.apply {
             gravity = Gravity.CENTER
-            textSize = 22f
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.argb(225, 25, 25, 25))
-                setStroke((2.5f * dp).toInt(), Color.CYAN)
+                cornerRadius = 22f * dp
+                setColor(Color.argb(240, 20, 20, 20))
+                setStroke((2 * dp).toInt(), Color.CYAN)
             }
         }
         setupButtonTouch()
@@ -93,8 +93,14 @@ class OverlayController(private val context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
             return false
         }
-        wm.addView(aimView, aimParams)
-        wm.addView(button, btnParams)
+        try {
+            wm.addView(aimView, aimParams)
+        } catch (_: Exception) {}
+
+        try {
+            wm.addView(button, btnParams)
+        } catch (_: Exception) {}
+
         added = true
         setMode(AimOverlayView.Mode.PLAY)
         return true
@@ -102,14 +108,10 @@ class OverlayController(private val context: Context) {
 
     fun hide() {
         if (!added) return
-        try {
-            wm.removeViewImmediate(button)
-        } catch (_: Exception) {
+        try { wm.removeViewImmediate(button) } catch (_: Exception) {
             try { wm.removeView(button) } catch (_: Exception) {}
         }
-        try {
-            wm.removeViewImmediate(aimView)
-        } catch (_: Exception) {
+        try { wm.removeViewImmediate(aimView) } catch (_: Exception) {
             try { wm.removeView(aimView) } catch (_: Exception) {}
         }
         added = false
@@ -128,15 +130,14 @@ class OverlayController(private val context: Context) {
         aimParams.alpha = if (touchable) 1f else 0.8f
 
         button.text = when (m) {
-            AimOverlayView.Mode.AIM -> "🎯"
-            AimOverlayView.Mode.CALIBRATE -> "📐"
-            AimOverlayView.Mode.PLAY -> "▶"
+            AimOverlayView.Mode.AIM -> "AIM"
+            AimOverlayView.Mode.CALIBRATE -> "CAL"
+            AimOverlayView.Mode.PLAY -> "PLAY"
         }
 
         if (added) {
-            try {
-                wm.updateViewLayout(aimView, aimParams)
-            } catch (_: Exception) {}
+            try { wm.updateViewLayout(aimView, aimParams) } catch (_: Exception) {}
+            try { wm.updateViewLayout(button, btnParams) } catch (_: Exception) {}
         }
     }
 
@@ -180,9 +181,7 @@ class OverlayController(private val context: Context) {
                         btnParams.x = startX + dx.toInt()
                         btnParams.y = startY + dy.toInt()
                         if (added) {
-                            try {
-                                wm.updateViewLayout(button, btnParams)
-                            } catch (_: Exception) {}
+                            try { wm.updateViewLayout(button, btnParams) } catch (_: Exception) {}
                         }
                     }
                 }
