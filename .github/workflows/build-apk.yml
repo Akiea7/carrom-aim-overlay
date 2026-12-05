@@ -13,14 +13,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install JDK 17 and Gradle & Build APK
+      - name: Install JDK 17 and Gradle 8.7 & Build APK
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y openjdk-17-jdk gradle
+          sudo apt-get install -y openjdk-17-jdk wget unzip
           export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
           export PATH=$JAVA_HOME/bin:$PATH
-          java -version
-          gradle assembleDebug --no-daemon
+
+          wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip -O /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /opt/gradle
+          export GRADLE_HOME=/opt/gradle/gradle-8.7
+          export PATH=$GRADLE_HOME/bin:$PATH
+
+          gradle :app:assembleDebug --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
