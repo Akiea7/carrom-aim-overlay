@@ -23,7 +23,6 @@ import java.net.URL
 import kotlin.concurrent.thread
 
 class OverlayService : Service() {
-
     companion object {
         const val ACTION_RELOAD_CONFIG = "com.sam.carromhelper.RELOAD_CONFIG"
         const val ACTION_TOGGLE_MODE = "com.sam.carromhelper.TOGGLE_MODE"
@@ -49,7 +48,8 @@ class OverlayService : Service() {
         else
             WindowManager.LayoutParams.TYPE_PHONE
 
-    private val aimParams = WindowManager.LayoutParams(
+    // ✅ استخدام var بدلاً من val للسماح بتعديل flags
+    private var aimParams = WindowManager.LayoutParams(
         WindowManager.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.MATCH_PARENT,
         overlayType,
@@ -95,10 +95,21 @@ class OverlayService : Service() {
                 }
                 applyMode(next)
             }
-            ACTION_SET_AIM -> { if (!added) showOverlay(); applyMode(AimOverlayView.Mode.AIM) }
-            ACTION_SET_PLAY -> { if (!added) showOverlay(); applyMode(AimOverlayView.Mode.PLAY) }
-            ACTION_SET_CALIBRATE -> { if (!added) showOverlay(); applyMode(AimOverlayView.Mode.CALIBRATE) }
-            else -> { if (!added) showOverlay() }
+            ACTION_SET_AIM -> {
+                if (!added) showOverlay()
+                applyMode(AimOverlayView.Mode.AIM)
+            }
+            ACTION_SET_PLAY -> {
+                if (!added) showOverlay()
+                applyMode(AimOverlayView.Mode.PLAY)
+            }
+            ACTION_SET_CALIBRATE -> {
+                if (!added) showOverlay()
+                applyMode(AimOverlayView.Mode.CALIBRATE)
+            }
+            else -> {
+                if (!added) showOverlay()
+            }
         }
         return START_STICKY
     }
@@ -117,12 +128,13 @@ class OverlayService : Service() {
         }
     }
 
+    // ✅ إصلاح: إنشاء params جديد بدلاً من تعديل flags مباشرة
     private fun applyMode(newMode: AimOverlayView.Mode) {
         mode = newMode
         aimView.mode = newMode
         val touchable = newMode != AimOverlayView.Mode.PLAY
 
-        aimParams.flags = if (touchable) {
+        val newFlags = if (touchable) {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
@@ -135,10 +147,16 @@ class OverlayService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         }
 
-        aimParams.alpha = if (touchable) 1f else 0.8f
+        aimParams = WindowManager.LayoutParams(aimParams).apply {
+            flags = newFlags
+            alpha = if (touchable) 1f else 0.8f
+        }
 
         if (added) {
-            try { wm.updateViewLayout(aimView, aimParams) } catch (_: Exception) {}
+            try {
+                wm.updateViewLayout(aimView, aimParams)
+            } catch (_: Exception) {
+            }
         }
         updateNotification()
     }
@@ -146,37 +164,41 @@ class OverlayService : Service() {
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
-                CHANNEL_ID, "Carrom Aim Overlay",
+                CHANNEL_ID,
+                "Carrom Aim Overlay",
                 NotificationManager.IMPORTANCE_LOW
             )
-            getSystemService(NotificationManager::class.java)
-                .createNotificationChannel(channel)
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(channel)
         }
     }
 
     private fun buildNotification(): Notification {
-        val toggleIntent = Intent(this, OverlayService::class.java)
-            .apply { action = ACTION_TOGGLE_MODE }
+        val toggleIntent = Intent(this, OverlayService::class.java).apply {
+            action = ACTION_TOGGLE_MODE
+        }
         val togglePending = PendingIntent.getService(
             this, 1, toggleIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val playIntent = Intent(this, OverlayService::class.java)
-            .apply { action = ACTION_SET_PLAY }
+        val playIntent = Intent(this, OverlayService::class.java).apply {
+            action = ACTION_SET_PLAY
+        }
         val playPending = PendingIntent.getService(
             this, 2, playIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val aimIntent = Intent(this, OverlayService::class.java)
-            .apply { action = ACTION_SET_AIM }
+        val aimIntent = Intent(this, OverlayService::class.java).apply {
+            action = ACTION_SET_AIM
+        }
         val aimPending = PendingIntent.getService(
             this, 3, aimIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val modeLabel = when (mode) {
-            AimOverlayView.Mode.PLAY -> "وضع اللعب"
-            AimOverlayView.Mode.AIM -> "وضع التصويب"
-            AimOverlayView.Mode.CALIBRATE -> "وضع المعايرة"
+            AimOverlayView.Mode.PLAY -> "وضع اللعب (اللمس يمر للعبة)"
+            AimOverlayView.Mode.AIM -> "وضع التصويب (اسحب النقاط)"
+            AimOverlayView.Mode.CALIBRATE -> "وضع المعايرة (اسحب زاويتي اللوح)"
         }
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
@@ -189,7 +211,7 @@ class OverlayService : Service() {
             .setContentText(modeLabel)
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentIntent(togglePending)
-            .addAction(android.R.drawable.ic_media_play, "لعب", playPending)
+            .addAction(android.R.drawable.ic_media_play, "لعب (لمس)", playPending)
             .addAction(android.R.drawable.ic_menu_edit, "تصويب", aimPending)
             .setOngoing(true)
             .build()
@@ -200,6 +222,7 @@ class OverlayService : Service() {
         nm.notify(NOTIF_ID, buildNotification())
     }
 
+    // ✅ إصلاح: قراءة boardRect من config + تحويل handleRadius من dp إلى px
     private fun fetchRemoteConfig() {
         thread {
             try {
@@ -217,6 +240,7 @@ class OverlayService : Service() {
                 val lineColor = Color.parseColor(json.optString("lineColorHex", "#00FFFF"))
                 val refColor = Color.parseColor(json.optString("reflectionColorHex", "#FFFF00"))
 
+                // ✅ قراءة boardRect
                 val boardRectObj = json.optJSONObject("boardRect")
                 val rect: RectF? = boardRectObj?.let { obj ->
                     RectF(
@@ -227,6 +251,7 @@ class OverlayService : Service() {
                     )
                 }
 
+                // ✅ تحويل handleRadius من dp إلى pixels
                 val handleRadiusDp = json.optDouble("handleRadius", 0.0).toFloat()
                 val handleRadiusPx = if (handleRadiusDp > 0f) {
                     handleRadiusDp * resources.displayMetrics.density
@@ -248,11 +273,15 @@ class OverlayService : Service() {
         }
     }
 
+    // ✅ إصلاح: onDestroy آمن على Main Thread
     override fun onDestroy() {
         super.onDestroy()
         mainHandler.post {
             if (added) {
-                try { wm.removeView(aimView) } catch (_: Exception) {}
+                try {
+                    wm.removeView(aimView)
+                } catch (_: Exception) {
+                }
                 added = false
             }
         }
