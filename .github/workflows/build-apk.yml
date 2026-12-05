@@ -13,24 +13,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
-        uses: actions/setup-jdk@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Install Gradle & Generate Wrapper
-        uses: gradle/gradle-build-action@v3
-
-      - name: Ensure gradlew exists
+      - name: Use preinstalled JDK 17
         run: |
+          java -version
+          export JAVA_HOME=$(dirname $(dirname $(readlink -f $(which java))))
+          echo "JAVA_HOME=$JAVA_HOME" >> $GITHUB_ENV
+
+      - name: Install Gradle & Build APK
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y gradle
           if [ ! -f ./gradlew ]; then
             gradle wrapper --gradle-version 8.7 --distribution-type bin
           fi
           chmod +x gradlew
-
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
