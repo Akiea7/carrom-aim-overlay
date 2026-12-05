@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -16,13 +17,11 @@ import android.view.WindowManager
 import android.widget.TextView
 import kotlin.math.abs
 
-/**
- * اللمس الحر:
- *  - aimView دائماً FLAG_NOT_TOUCHABLE + alpha = 0.8 (اللمس يمر للعبة في كل وقت).
- *  - كل مقبض تحكم نافذة صغيرة مستقلة قابلة للسحب، فلا تحجب باقي الشاشة.
- *  - زر عائم صغير للتبديل: إظهار المقابض / معايرة اللوح / إخفاء المقابض.
- */
 class OverlayController(private val context: Context) {
+
+    companion object {
+        private const val TAG = "OverlayController"
+    }
 
     enum class ControlState { AIM_HANDLES, CALIBRATE_HANDLES, HIDDEN }
 
@@ -42,7 +41,6 @@ class OverlayController(private val context: Context) {
         else
             WindowManager.LayoutParams.TYPE_PHONE
 
-    // 1. نافذة الرسم (تمرر اللمس للعبة دائماً)
     private val aimParams = WindowManager.LayoutParams(
         WindowManager.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.MATCH_PARENT,
@@ -65,8 +63,7 @@ class OverlayController(private val context: Context) {
         }
     }
 
-    // 2. مقابض صغيرة مستقلة
-    private val handleSize = (34 * dp).toInt()
+    private val handleSize = (38 * dp).toInt()
     private val halfHandle = handleSize / 2f
 
     private val strikerHandle = createHandleView(Color.GREEN, "S")
@@ -81,10 +78,9 @@ class OverlayController(private val context: Context) {
     private val tlParams = createHandleParams()
     private val brParams = createHandleParams()
 
-    // 3. زر عائم للتبديل
     private val toggleBtn = TextView(context)
-    private val btnWidth = (64 * dp).toInt()
-    private val btnHeight = (38 * dp).toInt()
+    private val btnWidth = (68 * dp).toInt()
+    private val btnHeight = (40 * dp).toInt()
     private val btnParams = WindowManager.LayoutParams(
         btnWidth,
         btnHeight,
@@ -95,8 +91,8 @@ class OverlayController(private val context: Context) {
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.START
-        x = (12 * dp).toInt()
-        y = (130 * dp).toInt()
+        x = (16 * dp).toInt()
+        y = (160 * dp).toInt()
         alpha = 0.9f
     }
 
@@ -110,8 +106,8 @@ class OverlayController(private val context: Context) {
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
-                cornerRadius = 19f * dp
-                setColor(Color.argb(235, 20, 20, 20))
+                cornerRadius = 20f * dp
+                setColor(Color.argb(240, 20, 20, 20))
                 setStroke((2 * dp).toInt(), Color.CYAN)
             }
         }
@@ -129,13 +125,13 @@ class OverlayController(private val context: Context) {
     private fun createHandleView(color: Int, label: String): TextView {
         return TextView(context).apply {
             text = label
-            textSize = 11f
+            textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(if (color == Color.YELLOW || color == Color.WHITE) Color.BLACK else Color.WHITE)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.argb(215, Color.red(color), Color.green(color), Color.blue(color)))
+                setColor(Color.argb(225, Color.red(color), Color.green(color), Color.blue(color)))
                 setStroke((2 * dp).toInt(), Color.WHITE)
             }
         }
@@ -157,20 +153,20 @@ class OverlayController(private val context: Context) {
     }
 
     private fun syncParamsFromView() {
-        strikerParams.x = (aimView.striker.x - halfHandle).toInt()
-        strikerParams.y = (aimView.striker.y - halfHandle).toInt()
+        strikerParams.x = (aimView.striker.x - halfHandle).toInt().coerceIn(0, dm.widthPixels - handleSize)
+        strikerParams.y = (aimView.striker.y - halfHandle).toInt().coerceIn(0, dm.heightPixels - handleSize)
 
-        targetParams.x = (aimView.target.x - halfHandle).toInt()
-        targetParams.y = (aimView.target.y - halfHandle).toInt()
+        targetParams.x = (aimView.target.x - halfHandle).toInt().coerceIn(0, dm.widthPixels - handleSize)
+        targetParams.y = (aimView.target.y - halfHandle).toInt().coerceIn(0, dm.heightPixels - handleSize)
 
-        pocketParams.x = (aimView.pocket.x - halfHandle).toInt()
-        pocketParams.y = (aimView.pocket.y - halfHandle).toInt()
+        pocketParams.x = (aimView.pocket.x - halfHandle).toInt().coerceIn(0, dm.widthPixels - handleSize)
+        pocketParams.y = (aimView.pocket.y - halfHandle).toInt().coerceIn(0, dm.heightPixels - handleSize)
 
-        tlParams.x = (aimView.boardTL.x - halfHandle).toInt()
-        tlParams.y = (aimView.boardTL.y - halfHandle).toInt()
+        tlParams.x = (aimView.boardTL.x - halfHandle).toInt().coerceIn(0, dm.widthPixels - handleSize)
+        tlParams.y = (aimView.boardTL.y - halfHandle).toInt().coerceIn(0, dm.heightPixels - handleSize)
 
-        brParams.x = (aimView.boardBR.x - halfHandle).toInt()
-        brParams.y = (aimView.boardBR.y - halfHandle).toInt()
+        brParams.x = (aimView.boardBR.x - halfHandle).toInt().coerceIn(0, dm.widthPixels - handleSize)
+        brParams.y = (aimView.boardBR.y - halfHandle).toInt().coerceIn(0, dm.heightPixels - handleSize)
     }
 
     private fun pushAimHandles() {
@@ -197,9 +193,12 @@ class OverlayController(private val context: Context) {
     fun show(): Boolean {
         if (added) return true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
+            Log.e(TAG, "Overlay permission not granted")
             return false
         }
-        try {
+        return try {
+            aimView.ensureInitialized(dm.widthPixels, dm.heightPixels)
+            syncParamsFromView()
             wm.addView(aimView, aimParams)
             wm.addView(strikerHandle, strikerParams)
             wm.addView(targetHandle, targetParams)
@@ -209,17 +208,20 @@ class OverlayController(private val context: Context) {
             wm.addView(toggleBtn, btnParams)
             added = true
             setControlState(ControlState.AIM_HANDLES)
-            return true
-        } catch (_: Exception) {
-            return false
+            aimView.invalidate()
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to add overlay views", e)
+            hide()
+            false
         }
     }
 
     fun hide() {
-        if (!added) return
+        if (!added && !aimView.isAttachedToWindow) return
         listOf(toggleBtn, brHandle, tlHandle, pocketHandle, targetHandle, strikerHandle, aimView).forEach { v ->
             try {
-                wm.removeViewImmediate(v)
+                if (v.isAttachedToWindow) wm.removeViewImmediate(v)
             } catch (_: Exception) {
                 try { wm.removeView(v) } catch (_: Exception) {}
             }
@@ -322,8 +324,8 @@ class OverlayController(private val context: Context) {
                     val dy = e.rawY - downY
                     if (moved || abs(dx) > slop || abs(dy) > slop) {
                         moved = true
-                        btnParams.x = startX + dx.toInt()
-                        btnParams.y = startY + dy.toInt()
+                        btnParams.x = (startX + dx.toInt()).coerceIn(0, dm.widthPixels - btnWidth)
+                        btnParams.y = (startY + dy.toInt()).coerceIn(0, dm.heightPixels - btnHeight)
                         if (added) {
                             try { wm.updateViewLayout(toggleBtn, btnParams) } catch (_: Exception) {}
                         }
