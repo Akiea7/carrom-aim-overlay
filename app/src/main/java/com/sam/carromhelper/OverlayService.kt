@@ -36,35 +36,33 @@ class OverlayService : Service() {
         super.onCreate()
         createNotificationChannel()
         startForeground(NOTIF_ID, buildNotification())
-
-        val controller = OverlayController(this)
-        overlay = controller
-        controller.show()
+        ensureOverlayShown()
         fetchRemoteConfig()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_RELOAD_CONFIG -> {
-                if (overlay == null) {
-                    val controller = OverlayController(this)
-                    overlay = controller
-                    controller.show()
-                }
+                ensureOverlayShown()
                 fetchRemoteConfig()
             }
             ACTION_CYCLE_STATE -> {
-                overlay?.cycleControlState()
+                mainHandler.post { overlay?.cycleControlState() }
             }
             else -> {
-                if (overlay == null) {
-                    val controller = OverlayController(this)
-                    overlay = controller
-                    controller.show()
-                }
+                ensureOverlayShown()
             }
         }
         return START_STICKY
+    }
+
+    private fun ensureOverlayShown() {
+        mainHandler.post {
+            if (overlay == null) {
+                overlay = OverlayController(this)
+            }
+            overlay?.show()
+        }
     }
 
     private fun fetchRemoteConfig() {
@@ -139,8 +137,10 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        overlay?.hide()
-        overlay = null
+        mainHandler.post {
+            overlay?.hide()
+            overlay = null
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
