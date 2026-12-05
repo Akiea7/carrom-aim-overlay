@@ -1,182 +1,85 @@
 package com.sam.carromhelper
 
-import android.annotation.SuppressLint
-import android.content.Context
+import android.app.Service
+import android.content.Intent
 import android.graphics.Color
-import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
-import android.os.Build
-import android.provider.Settings
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.ViewConfiguration
-import android.view.WindowManager
-import android.widget.TextView
-import kotlin.math.abs
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
 
-class OverlayController(private val context: Context) {
+class OverlayService : Service() {
 
-    val aimView = AimOverlayView(context)
+    companion object {
+        const val ACTION_RELOAD_CONFIG = "com.sam.carromhelper.RELOAD_CONFIG"
+        private const val CONFIG_URL =
+            "https://raw.githubusercontent.com/Akiea7/carrom-aim-overlay/main/config.json"
+    }
 
-    private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private val dp = context.resources.displayMetrics.density
-    private val button = TextView(context)
+    private var overlay: OverlayController? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var added = false
-    private var mode = AimOverlayView.Mode.AIM
+    override fun onCreate() {
+        super.onCreate()
+        val controller = OverlayController(this)
+        overlay = controller
+        controller.show()
+        fetchRemoteConfig()
+    }
 
-    @Suppress("DEPRECATION")
-    private val overlayType =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else
-            WindowManager.LayoutParams.TYPE_PHONE
-
-    private val aimParams = WindowManager.LayoutParams(
-        WindowManager.LayoutParams.MATCH_PARENT,
-        WindowManager.LayoutParams.MATCH_PARENT,
-        overlayType,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-        PixelFormat.TRANSLUCENT
-    ).apply {
-        gravity = Gravity.TOP or Gravity.START
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_RELOAD_CONFIG) {
+            if (overlay == null) {
+                val controller = OverlayController(this)
+                overlay = controller
+                controller.show()
+            }
+            fetchRemoteConfig()
         }
+        return START_STICKY
     }
 
-    private val btnSize = (52 * dp).toInt()
+    private fun fetchRemoteConfig() {
+        thread {
+            try {
+                val url = URL("$CONFIG_URL?t=${System.currentTimeMillis()}")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                }
+                val jsonText = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
 
-    private val btnParams = WindowManager.LayoutParams(
-        btnSize,
-        btnSize,
-        overlayType,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-        PixelFormat.TRANSLUCENT
-    ).apply {
-        gravity = Gravity.TOP or Gravity.START
-        x = (8 * dp).toInt()
-        y = (180 * dp).toInt()
-    }
+                val json = JSONObject(jsonText)
+                val showBankShot = json.optBoolean("showBankShot", true)
+                val showGuideLines = json.optBoolean("showGuideLines", true)
+                val lineColor = Color.parseColor(json.optString("lineColorHex", "#00FFFF"))
+                val refColor = Color.parseColor(json.optString("reflectionColorHex", "#FFFF00"))
+                val handleRadius = json.optDouble("handleRadius", 0.0).toFloat()
 
-    init {
-        button.apply {
-            gravity = Gravity.CENTER
-            textSize = 20f
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                setShape(GradientDrawable.OVAL)
-                setColor(Color.argb(210, 20, 20, 20))
-                setStroke((2 * dp).toInt(), Color.WHITE)
+                mainHandler.post {
+                    overlay?.aimView?.applyRemoteConfig(
+                        rect = null,
+                        guideLines = showGuideLines,
+                        bankShot = showBankShot,
+                        lineColor = lineColor,
+                        reflectionColor = refColor,
+                        radius = handleRadius
+                    )
+                }
+            } catch (_: Exception) {
             }
         }
-        setupButtonTouch()
     }
 
-    fun show(): Boolean {
-        if (added) return true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
-            return false
-        }
-        wm.addView(aimView, aimParams)
-        wm.addView(button, btnParams)
-        added = true
-        setMode(AimOverlayView.Mode.AIM)
-        return true
+    override fun onDestroy() {
+        super.onDestroy()
+        overlay?.hide()
+        overlay = null
     }
 
-    fun hide() {
-        if (!added) return
-        wm.removeView(button)
-        wm.removeView(aimView)
-        added = false
-    }
-
-    fun setMode(m: AimOverlayView.Mode) {
-        mode = m
-        aimView.mode = m
-
-        val touchable = m != AimOverlayView.Mode.PLAY
-        aimParams.flags = if (touchable) {
-            aimParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        } else {
-            aimParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        }
-        aimParams.alpha = if (touchable) 1f else 0.8f
-
-        button.text = when (m) {
-            AimOverlayView.Mode.AIM -> "🎯"
-            AimOverlayView.Mode.CALIBRATE -> "📐"
-            AimOverlayView.Mode.PLAY -> "▶"
-        }
-
-        if (added) wm.updateViewLayout(aimView, aimParams)
-    }
-
-    private fun toggleAimPlay() {
-        setMode(
-            if (mode == AimOverlayView.Mode.AIM) AimOverlayView.Mode.PLAY
-            else AimOverlayView.Mode.AIM
-        )
-    }
-
-    private fun toggleCalibrate() {
-        setMode(
-            if (mode == AimOverlayView.Mode.CALIBRATE) AimOverlayView.Mode.PLAY
-            else AimOverlayView.Mode.CALIBRATE
-        )
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    private fun setupButtonTouch() {
-        val slop = ViewConfiguration.get(context).scaledTouchSlop
-        var downX = 0f
-        var downY = 0f
-        var startX = 0
-        var startY = 0
-        var moved = false
-
-        button.setOnTouchListener { _, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = e.rawX
-                    downY = e.rawY
-                    startX = btnParams.x
-                    startY = btnParams.y
-                    moved = false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = e.rawX - downX
-                    val dy = e.rawY - downY
-                    if (moved || abs(dx) > slop || abs(dy) > slop) {
-                        moved = true
-                        btnParams.x = startX + dx.toInt()
-                        btnParams.y = startY + dy.toInt()
-                        if (added) wm.updateViewLayout(button, btnParams)
-                    }
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) {
-                        val held = e.eventTime - e.downTime
-                        if (held >= ViewConfiguration.getLongPressTimeout()) {
-                            toggleCalibrate()
-                        } else {
-                            toggleAimPlay()
-                        }
-                    }
-                }
-            }
-            true
-        }
-    }
+    override fun onBind(intent: Intent?): IBinder? = null
 }
