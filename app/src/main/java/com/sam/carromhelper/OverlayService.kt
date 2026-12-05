@@ -1,9 +1,5 @@
 package com.sam.carromhelper
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -28,20 +24,13 @@ class OverlayService : Service() {
     companion object {
         private const val TAG = "OverlayService"
         const val ACTION_RELOAD_CONFIG = "com.sam.carromhelper.RELOAD_CONFIG"
-        const val ACTION_SET_AIM = "com.sam.carromhelper.SET_AIM"
-        const val ACTION_SET_PLAY = "com.sam.carromhelper.SET_PLAY"
-        const val ACTION_SET_CALIBRATE = "com.sam.carromhelper.SET_CALIBRATE"
-
-        private const val CHANNEL_ID = "carrom_overlay_channel"
-        private const val NOTIF_ID = 101
         private const val CONFIG_URL =
             "https://raw.githubusercontent.com/Akiea7/carrom-aim-overlay/main/config.json"
     }
 
     private lateinit var wm: WindowManager
-    private val aimView by lazy { AimOverlayView(this) }
+    private lateinit var aimView: AimOverlayView
     private var added = false
-    private var mode = AimOverlayView.Mode.AIM
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Suppress("DEPRECATION")
@@ -74,33 +63,17 @@ class OverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        createNotificationChannel()
-        startForeground(NOTIF_ID, buildNotification())
+        aimView = AimOverlayView(this)
         showOverlay()
         fetchRemoteConfig()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_RELOAD_CONFIG -> {
-                if (!added) showOverlay()
-                fetchRemoteConfig()
-            }
-            ACTION_SET_AIM -> {
-                if (!added) showOverlay()
-                applyMode(AimOverlayView.Mode.AIM)
-            }
-            ACTION_SET_PLAY -> {
-                if (!added) showOverlay()
-                applyMode(AimOverlayView.Mode.PLAY)
-            }
-            ACTION_SET_CALIBRATE -> {
-                if (!added) showOverlay()
-                applyMode(AimOverlayView.Mode.CALIBRATE)
-            }
-            else -> {
-                if (!added) showOverlay()
-            }
+        if (!added) {
+            showOverlay()
+        }
+        if (intent?.action == ACTION_RELOAD_CONFIG) {
+            fetchRemoteConfig()
         }
         return START_STICKY
     }
@@ -110,35 +83,19 @@ class OverlayService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             return
         }
-        try {
-            wm.addView(aimView, aimParams)
-            added = true
-            applyMode(AimOverlayView.Mode.AIM)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to add aimView", e)
-        }
-    }
-
-    private fun applyMode(newMode: AimOverlayView.Mode) {
-        mode = newMode
-        aimView.mode = newMode
-
-        val touchable = newMode != AimOverlayView.Mode.PLAY
-        aimParams.flags = if (touchable) {
-            aimParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        } else {
-            aimParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        }
-        aimParams.alpha = if (touchable) 1f else 0.8f
-
-        if (added) {
+        mainHandler.post {
+            if (added) return@post
             try {
-                wm.updateViewLayout(aimView, aimParams)
+                aimView.mode = AimOverlayView.Mode.AIM
+                aimParams.flags = aimParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                aimParams.alpha = 1f
+                wm.addView(aimView, aimParams)
+                added = true
+                aimView.post { aimView.invalidate() }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to update aimView layout", e)
+                Log.e(TAG, "Failed to add aimView", e)
             }
         }
-        updateNotification()
     }
 
     private fun fetchRemoteConfig() {
@@ -170,14 +127,16 @@ class OverlayService : Service() {
                 }
 
                 mainHandler.post {
-                    aimView.applyRemoteConfig(
-                        rect = rect,
-                        guideLines = showGuideLines,
-                        bankShot = showBankShot,
-                        lineColor = lineColor,
-                        reflectionColor = refColor,
-                        radius = handleRadius
-                    )
+                    if (added) {
+                        aimView.applyRemoteConfig(
+                            rect = rect,
+                            guideLines = showGuideLines,
+                            bankShot = showBankShot,
+                            lineColor = lineColor,
+                            reflectionColor = refColor,
+                            radius = handleRadius
+                        )
+                    }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Config fetch failed", e)
@@ -185,77 +144,15 @@ class OverlayService : Service() {
         }
     }
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Carrom Aim Overlay",
-                NotificationManager.IMPORTANCE_LOW
-            )
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(channel)
-        }
-    }
-
-    private fun buildNotification(): Notification {
-        val playIntent = Intent(this, OverlayService::class.java).apply {
-            action = ACTION_SET_PLAY
-        }
-        val playPending = PendingIntent.getService(
-            this, 1, playIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val aimIntent = Intent(this, OverlayService::class.java).apply {
-            action = ACTION_SET_AIM
-        }
-        val aimPending = PendingIntent.getService(
-            this, 2, aimIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val calIntent = Intent(this, OverlayService::class.java).apply {
-            action = ACTION_SET_CALIBRATE
-        }
-        val calPending = PendingIntent.getService(
-            this, 3, calIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-
-        return builder
-            .setContentTitle("Carrom Aim Helper")
-            .setContentText("الوضع الحالي: ${mode.name}")
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .addAction(android.R.drawable.ic_media_play, "لعب", playPending)
-            .addAction(android.R.drawable.ic_menu_edit, "تصويب", aimPending)
-            .addAction(android.R.drawable.ic_menu_crop, "معايرة", calPending)
-            .setOngoing(true)
-            .build()
-    }
-
-    private fun updateNotification() {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIF_ID, buildNotification())
-    }
-
     override fun onDestroy() {
         super.onDestroy()
-        mainHandler.post {
-            if (added) {
-                try {
-                    wm.removeView(aimView)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to remove aimView", e)
-                }
-                added = false
+        if (added) {
+            try {
+                wm.removeView(aimView)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to remove aimView", e)
             }
+            added = false
         }
     }
 
