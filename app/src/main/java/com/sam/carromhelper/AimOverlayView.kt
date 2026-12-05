@@ -8,23 +8,34 @@ import kotlin.math.hypot
 
 class AimOverlayView(context: Context) : View(context) {
 
-    private var striker = PointF(540f, 500f)
-    private var target = PointF(540f, 1100f)
-    private var pocket = PointF(150f, 1650f)
+    // النقطة الخضراء: الضارب | الحمراء: القطعة الهدف (أو نقطة الارتداد على الجدار) | الصفراء: الجيب
+    private var striker = PointF(540f, 1550f)
+    private var target = PointF(540f, 1050f)
+    private var pocket = PointF(140f, 620f)
 
-    var boardRect = RectF(90f, 580f, 990f, 1480f)
+    // أبعاد اللوح الداخلي (تُعدّل من config.json لتطابق شاشتك)
+    var boardRect = RectF(70f, 560f, 1010f, 1500f)
     var showGuideLines = true
     var showBankShot = true
     var handleRadius = 28f
 
+    // المسافة التقريبية لنقطة تلامس الضارب خلف القطعة الهدف (بالبكسل)
+    var contactOffset = 34f
+
     private var activePoint: PointF? = null
-    private val touchRadius = 70f
+    private val touchRadius = 65f
 
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.CYAN
         strokeWidth = 5f
         style = Paint.Style.STROKE
         pathEffect = DashPathEffect(floatArrayOf(20f, 15f), 0f)
+    }
+
+    private val aimToGhostPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.GREEN
+        strokeWidth = 5f
+        style = Paint.Style.STROKE
     }
 
     private val reflectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -34,7 +45,7 @@ class AimOverlayView(context: Context) : View(context) {
     }
 
     private val boardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(90, 255, 255, 255)
+        color = Color.argb(110, 255, 255, 255)
         strokeWidth = 3f
         style = Paint.Style.STROKE
     }
@@ -61,11 +72,32 @@ class AimOverlayView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
+        // إطار اللوح لمعايرة مقاسه على شاشتك
         canvas.drawRect(boardRect, boardPaint)
 
+        // حساب نقطة التلامس (Ghost Point) خلف القطعة الهدف بالاتجاه المعاكس للجيب
+        val vx = pocket.x - target.x
+        val vy = pocket.y - target.y
+        val dist = hypot(vx, vy)
+        val ghostPoint = if (dist > 1f) {
+            PointF(
+                target.x - (vx / dist) * contactOffset,
+                target.y - (vy / dist) * contactOffset
+            )
+        } else {
+            PointF(target.x, target.y)
+        }
+
         if (showGuideLines) {
-            canvas.drawLine(striker.x, striker.y, target.x, target.y, linePaint)
+            // خط مسار القطعة من الهدف إلى الجيب
             canvas.drawLine(target.x, target.y, pocket.x, pocket.y, linePaint)
+            // خط تصويب الضارب نحو نقطة التلامس الصحيحة خلف القطعة
+            canvas.drawLine(striker.x, striker.y, ghostPoint.x, ghostPoint.y, aimToGhostPaint)
+            // دائرة صغيرة توضح نقطة التلامس
+            pointPaint.color = Color.argb(150, 0, 255, 120)
+            pointPaint.style = Paint.Style.STROKE
+            pointPaint.strokeWidth = 3f
+            canvas.drawCircle(ghostPoint.x, ghostPoint.y, contactOffset * 0.65f, pointPaint)
         }
 
         if (showBankShot) {
@@ -108,7 +140,7 @@ class AimOverlayView(context: Context) : View(context) {
             val refDx = if (hitVertical) -dx else dx
             val refDy = if (hitVertical) dy else -dy
 
-            canvas.drawLine(hitX, hitY, hitX + refDx * 1.5f, hitY + refDy * 1.5f, reflectionPaint)
+            canvas.drawLine(hitX, hitY, hitX + refDx * 1.2f, hitY + refDy * 1.2f, reflectionPaint)
         }
     }
 
@@ -124,23 +156,25 @@ class AimOverlayView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        when (event.action) {
+        when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 activePoint = listOf(striker, target, pocket).minByOrNull {
                     hypot(event.x - it.x, event.y - it.y)
                 }?.takeIf { hypot(event.x - it.x, event.y - it.y) <= touchRadius }
+                // نرجع true فقط إذا لمس المستخدم إحدى النقاط الثلاث؛ وإلا نرجع false ليمر اللمس للعبة/النظام
                 return activePoint != null
             }
             MotionEvent.ACTION_MOVE -> {
-                activePoint?.let {
-                    it.x = event.x
-                    it.y = event.y
-                    invalidate()
-                    return true
-                }
+                val point = activePoint ?: return false
+                point.x = event.x
+                point.y = event.y
+                invalidate()
+                return true
             }
-            MotionEvent.ACTION_UP -> {
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val hadActive = activePoint != null
                 activePoint = null
+                return hadActive
             }
         }
         return false
