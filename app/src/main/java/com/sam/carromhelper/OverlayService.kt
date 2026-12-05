@@ -5,13 +5,19 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
+import android.view.Gravity
+import android.view.WindowManager
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -20,49 +26,119 @@ import kotlin.concurrent.thread
 class OverlayService : Service() {
 
     companion object {
-        private const val TAG = "CarromOverlayService"
+        private const val TAG = "OverlayService"
         const val ACTION_RELOAD_CONFIG = "com.sam.carromhelper.RELOAD_CONFIG"
-        const val ACTION_CYCLE_STATE = "com.sam.carromhelper.CYCLE_STATE"
+        const val ACTION_SET_AIM = "com.sam.carromhelper.SET_AIM"
+        const val ACTION_SET_PLAY = "com.sam.carromhelper.SET_PLAY"
+        const val ACTION_SET_CALIBRATE = "com.sam.carromhelper.SET_CALIBRATE"
+
         private const val CHANNEL_ID = "carrom_overlay_channel"
         private const val NOTIF_ID = 101
         private const val CONFIG_URL =
             "https://raw.githubusercontent.com/Akiea7/carrom-aim-overlay/main/config.json"
     }
 
-    private var overlay: OverlayController? = null
+    private lateinit var wm: WindowManager
+    private val aimView by lazy { AimOverlayView(this) }
+    private var added = false
+    private var mode = AimOverlayView.Mode.AIM
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Suppress("DEPRECATION")
+    private val overlayType =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        else
+            WindowManager.LayoutParams.TYPE_PHONE
+
+    private val aimParams = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.MATCH_PARENT,
+        overlayType,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
+        wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         createNotificationChannel()
         startForeground(NOTIF_ID, buildNotification())
-        ensureOverlayShown()
+        showOverlay()
         fetchRemoteConfig()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_RELOAD_CONFIG -> {
-                ensureOverlayShown()
+                if (!added) showOverlay()
                 fetchRemoteConfig()
             }
-            ACTION_CYCLE_STATE -> {
-                mainHandler.post { overlay?.cycleControlState() }
+            ACTION_SET_AIM -> {
+                if (!added) showOverlay()
+                applyMode(AimOverlayView.Mode.AIM)
+            }
+            ACTION_SET_PLAY -> {
+                if (!added) showOverlay()
+                applyMode(AimOverlayView.Mode.PLAY)
+            }
+            ACTION_SET_CALIBRATE -> {
+                if (!added) showOverlay()
+                applyMode(AimOverlayView.Mode.CALIBRATE)
             }
             else -> {
-                ensureOverlayShown()
+                if (!added) showOverlay()
             }
         }
         return START_STICKY
     }
 
-    private fun ensureOverlayShown() {
-        mainHandler.post {
-            if (overlay == null) {
-                overlay = OverlayController(this)
-            }
-            overlay?.show()
+    private fun showOverlay() {
+        if (added) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            return
         }
+        try {
+            wm.addView(aimView, aimParams)
+            added = true
+            applyMode(AimOverlayView.Mode.AIM)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to add aimView", e)
+        }
+    }
+
+    private fun applyMode(newMode: AimOverlayView.Mode) {
+        mode = newMode
+        aimView.mode = newMode
+
+        val touchable = newMode != AimOverlayView.Mode.PLAY
+        aimParams.flags = if (touchable) {
+            aimParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        } else {
+            aimParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        aimParams.alpha = if (touchable) 1f else 0.8f
+
+        if (added) {
+            try {
+                wm.updateViewLayout(aimView, aimParams)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to update aimView layout", e)
+            }
+        }
+        updateNotification()
     }
 
     private fun fetchRemoteConfig() {
@@ -81,18 +157,30 @@ class OverlayService : Service() {
                 val showGuideLines = json.optBoolean("showGuideLines", true)
                 val lineColor = Color.parseColor(json.optString("lineColorHex", "#00FFFF"))
                 val refColor = Color.parseColor(json.optString("reflectionColorHex", "#FFFF00"))
+                val handleRadius = json.optDouble("handleRadius", 0.0).toFloat()
+
+                val boardRectObj = json.optJSONObject("boardRect")
+                val rect = boardRectObj?.let {
+                    RectF(
+                        it.optDouble("left", 0.0).toFloat(),
+                        it.optDouble("top", 0.0).toFloat(),
+                        it.optDouble("right", 0.0).toFloat(),
+                        it.optDouble("bottom", 0.0).toFloat()
+                    )
+                }
 
                 mainHandler.post {
-                    overlay?.aimView?.applyRemoteConfig(
-                        rect = null,
+                    aimView.applyRemoteConfig(
+                        rect = rect,
                         guideLines = showGuideLines,
                         bankShot = showBankShot,
                         lineColor = lineColor,
-                        reflectionColor = refColor
+                        reflectionColor = refColor,
+                        radius = handleRadius
                     )
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to fetch remote config", e)
+                Log.e(TAG, "Config fetch failed", e)
             }
         }
     }
@@ -110,11 +198,27 @@ class OverlayService : Service() {
     }
 
     private fun buildNotification(): Notification {
-        val cycleIntent = Intent(this, OverlayService::class.java).apply {
-            action = ACTION_CYCLE_STATE
+        val playIntent = Intent(this, OverlayService::class.java).apply {
+            action = ACTION_SET_PLAY
         }
-        val cyclePending = PendingIntent.getService(
-            this, 1, cycleIntent,
+        val playPending = PendingIntent.getService(
+            this, 1, playIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val aimIntent = Intent(this, OverlayService::class.java).apply {
+            action = ACTION_SET_AIM
+        }
+        val aimPending = PendingIntent.getService(
+            this, 2, aimIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val calIntent = Intent(this, OverlayService::class.java).apply {
+            action = ACTION_SET_CALIBRATE
+        }
+        val calPending = PendingIntent.getService(
+            this, 3, calIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -127,19 +231,31 @@ class OverlayService : Service() {
 
         return builder
             .setContentTitle("Carrom Aim Helper")
-            .setContentText("اللمس الحر مفعل • اضغط للتبديل بين المقابض والمعايرة")
+            .setContentText("الوضع الحالي: ${mode.name}")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setContentIntent(cyclePending)
-            .addAction(android.R.drawable.ic_menu_manage, "تبديل المقابض", cyclePending)
+            .addAction(android.R.drawable.ic_media_play, "لعب", playPending)
+            .addAction(android.R.drawable.ic_menu_edit, "تصويب", aimPending)
+            .addAction(android.R.drawable.ic_menu_crop, "معايرة", calPending)
             .setOngoing(true)
             .build()
+    }
+
+    private fun updateNotification() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIF_ID, buildNotification())
     }
 
     override fun onDestroy() {
         super.onDestroy()
         mainHandler.post {
-            overlay?.hide()
-            overlay = null
+            if (added) {
+                try {
+                    wm.removeView(aimView)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to remove aimView", e)
+                }
+                added = false
+            }
         }
     }
 
