@@ -23,7 +23,8 @@ class OverlayController(private val context: Context) {
     private val button = TextView(context)
 
     private var added = false
-    private var mode = AimOverlayView.Mode.AIM
+    // نبدأ بوضع PLAY حتى لا يحجب اللمس عند التشغيل، وبلمسة واحدة تفتح وضع AIM
+    private var mode = AimOverlayView.Mode.PLAY
 
     @Suppress("DEPRECATION")
     private val overlayType =
@@ -37,12 +38,15 @@ class OverlayController(private val context: Context) {
         WindowManager.LayoutParams.MATCH_PARENT,
         overlayType,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.START
+        alpha = 0.8f
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -52,7 +56,7 @@ class OverlayController(private val context: Context) {
         }
     }
 
-    private val btnSize = (52 * dp).toInt()
+    private val btnSize = (58 * dp).toInt()
 
     private val btnParams = WindowManager.LayoutParams(
         btnSize,
@@ -65,19 +69,20 @@ class OverlayController(private val context: Context) {
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.START
-        x = (8 * dp).toInt()
-        y = (180 * dp).toInt()
+        x = (16 * dp).toInt()
+        y = (250 * dp).toInt()
+        alpha = 0.8f
     }
 
     init {
         button.apply {
             gravity = Gravity.CENTER
-            textSize = 20f
+            textSize = 22f
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
-                setShape(GradientDrawable.OVAL)
-                setColor(Color.argb(210, 20, 20, 20))
-                setStroke((2 * dp).toInt(), Color.WHITE)
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(225, 25, 25, 25))
+                setStroke((2.5f * dp).toInt(), Color.CYAN)
             }
         }
         setupButtonTouch()
@@ -91,14 +96,22 @@ class OverlayController(private val context: Context) {
         wm.addView(aimView, aimParams)
         wm.addView(button, btnParams)
         added = true
-        setMode(AimOverlayView.Mode.AIM)
+        setMode(AimOverlayView.Mode.PLAY)
         return true
     }
 
     fun hide() {
         if (!added) return
-        wm.removeView(button)
-        wm.removeView(aimView)
+        try {
+            wm.removeViewImmediate(button)
+        } catch (_: Exception) {
+            try { wm.removeView(button) } catch (_: Exception) {}
+        }
+        try {
+            wm.removeViewImmediate(aimView)
+        } catch (_: Exception) {
+            try { wm.removeView(aimView) } catch (_: Exception) {}
+        }
         added = false
     }
 
@@ -120,7 +133,11 @@ class OverlayController(private val context: Context) {
             AimOverlayView.Mode.PLAY -> "▶"
         }
 
-        if (added) wm.updateViewLayout(aimView, aimParams)
+        if (added) {
+            try {
+                wm.updateViewLayout(aimView, aimParams)
+            } catch (_: Exception) {}
+        }
     }
 
     private fun toggleAimPlay() {
@@ -162,7 +179,11 @@ class OverlayController(private val context: Context) {
                         moved = true
                         btnParams.x = startX + dx.toInt()
                         btnParams.y = startY + dy.toInt()
-                        if (added) wm.updateViewLayout(button, btnParams)
+                        if (added) {
+                            try {
+                                wm.updateViewLayout(button, btnParams)
+                            } catch (_: Exception) {}
+                        }
                     }
                 }
                 MotionEvent.ACTION_UP -> {
