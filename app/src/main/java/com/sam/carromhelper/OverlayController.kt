@@ -10,21 +10,30 @@ import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.TextView
 import kotlin.math.abs
 
+/**
+ * اللمس الحر:
+ *  - aimView دائماً FLAG_NOT_TOUCHABLE + alpha = 0.8 (اللمس يمر للعبة في كل وقت).
+ *  - كل مقبض تحكم نافذة صغيرة مستقلة قابلة للسحب، فلا تحجب باقي الشاشة.
+ *  - زر عائم صغير للتبديل: إظهار المقابض / معايرة اللوح / إخفاء المقابض.
+ */
 class OverlayController(private val context: Context) {
+
+    enum class ControlState { AIM_HANDLES, CALIBRATE_HANDLES, HIDDEN }
 
     val aimView = AimOverlayView(context)
 
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private val dp = context.resources.displayMetrics.density
-    private val button = TextView(context)
+    private val dm = context.resources.displayMetrics
+    private val dp = dm.density
 
     private var added = false
-    private var mode = AimOverlayView.Mode.PLAY
+    private var state = ControlState.AIM_HANDLES
 
     @Suppress("DEPRECATION")
     private val overlayType =
@@ -33,6 +42,7 @@ class OverlayController(private val context: Context) {
         else
             WindowManager.LayoutParams.TYPE_PHONE
 
+    // 1. نافذة الرسم (تمرر اللمس للعبة دائماً)
     private val aimParams = WindowManager.LayoutParams(
         WindowManager.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.MATCH_PARENT,
@@ -55,9 +65,26 @@ class OverlayController(private val context: Context) {
         }
     }
 
-    private val btnWidth = (76 * dp).toInt()
-    private val btnHeight = (44 * dp).toInt()
+    // 2. مقابض صغيرة مستقلة
+    private val handleSize = (34 * dp).toInt()
+    private val halfHandle = handleSize / 2f
 
+    private val strikerHandle = createHandleView(Color.GREEN, "S")
+    private val targetHandle = createHandleView(Color.RED, "T")
+    private val pocketHandle = createHandleView(Color.YELLOW, "P")
+    private val tlHandle = createHandleView(Color.WHITE, "↖")
+    private val brHandle = createHandleView(Color.WHITE, "↘")
+
+    private val strikerParams = createHandleParams()
+    private val targetParams = createHandleParams()
+    private val pocketParams = createHandleParams()
+    private val tlParams = createHandleParams()
+    private val brParams = createHandleParams()
+
+    // 3. زر عائم للتبديل
+    private val toggleBtn = TextView(context)
+    private val btnWidth = (64 * dp).toInt()
+    private val btnHeight = (38 * dp).toInt()
     private val btnParams = WindowManager.LayoutParams(
         btnWidth,
         btnHeight,
@@ -68,24 +95,103 @@ class OverlayController(private val context: Context) {
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.START
-        x = (16 * dp).toInt()
-        y = (140 * dp).toInt()
+        x = (12 * dp).toInt()
+        y = (130 * dp).toInt()
         alpha = 0.9f
     }
 
     init {
-        button.apply {
+        aimView.ensureInitialized(dm.widthPixels, dm.heightPixels)
+        syncParamsFromView()
+
+        toggleBtn.apply {
             gravity = Gravity.CENTER
-            textSize = 13f
+            textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
-                cornerRadius = 22f * dp
-                setColor(Color.argb(240, 20, 20, 20))
+                cornerRadius = 19f * dp
+                setColor(Color.argb(235, 20, 20, 20))
                 setStroke((2 * dp).toInt(), Color.CYAN)
             }
         }
-        setupButtonTouch()
+
+        setupHandleDrag(strikerHandle, strikerParams) { pushAimHandles() }
+        setupHandleDrag(targetHandle, targetParams) { pushAimHandles() }
+        setupHandleDrag(pocketHandle, pocketParams) { pushAimHandles() }
+
+        setupHandleDrag(tlHandle, tlParams) { pushBoardHandles(save = false) }
+        setupHandleDrag(brHandle, brParams) { pushBoardHandles(save = false) }
+
+        setupToggleButton()
+    }
+
+    private fun createHandleView(color: Int, label: String): TextView {
+        return TextView(context).apply {
+            text = label
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(if (color == Color.YELLOW || color == Color.WHITE) Color.BLACK else Color.WHITE)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(215, Color.red(color), Color.green(color), Color.blue(color)))
+                setStroke((2 * dp).toInt(), Color.WHITE)
+            }
+        }
+    }
+
+    private fun createHandleParams(): WindowManager.LayoutParams {
+        return WindowManager.LayoutParams(
+            handleSize,
+            handleSize,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            alpha = 0.92f
+        }
+    }
+
+    private fun syncParamsFromView() {
+        strikerParams.x = (aimView.striker.x - halfHandle).toInt()
+        strikerParams.y = (aimView.striker.y - halfHandle).toInt()
+
+        targetParams.x = (aimView.target.x - halfHandle).toInt()
+        targetParams.y = (aimView.target.y - halfHandle).toInt()
+
+        pocketParams.x = (aimView.pocket.x - halfHandle).toInt()
+        pocketParams.y = (aimView.pocket.y - halfHandle).toInt()
+
+        tlParams.x = (aimView.boardTL.x - halfHandle).toInt()
+        tlParams.y = (aimView.boardTL.y - halfHandle).toInt()
+
+        brParams.x = (aimView.boardBR.x - halfHandle).toInt()
+        brParams.y = (aimView.boardBR.y - halfHandle).toInt()
+    }
+
+    private fun pushAimHandles() {
+        aimView.updateHandles(
+            sX = strikerParams.x + halfHandle,
+            sY = strikerParams.y + halfHandle,
+            tX = targetParams.x + halfHandle,
+            tY = targetParams.y + halfHandle,
+            pX = pocketParams.x + halfHandle,
+            pY = pocketParams.y + halfHandle
+        )
+    }
+
+    private fun pushBoardHandles(save: Boolean) {
+        aimView.updateBoardCorners(
+            tlX = tlParams.x + halfHandle,
+            tlY = tlParams.y + halfHandle,
+            brX = brParams.x + halfHandle,
+            brY = brParams.y + halfHandle,
+            save = save
+        )
     }
 
     fun show(): Boolean {
@@ -95,68 +201,106 @@ class OverlayController(private val context: Context) {
         }
         try {
             wm.addView(aimView, aimParams)
-        } catch (_: Exception) {}
-
-        try {
-            wm.addView(button, btnParams)
-        } catch (_: Exception) {}
-
-        added = true
-        setMode(AimOverlayView.Mode.PLAY)
-        return true
+            wm.addView(strikerHandle, strikerParams)
+            wm.addView(targetHandle, targetParams)
+            wm.addView(pocketHandle, pocketParams)
+            wm.addView(tlHandle, tlParams)
+            wm.addView(brHandle, brParams)
+            wm.addView(toggleBtn, btnParams)
+            added = true
+            setControlState(ControlState.AIM_HANDLES)
+            return true
+        } catch (_: Exception) {
+            return false
+        }
     }
 
     fun hide() {
         if (!added) return
-        try { wm.removeViewImmediate(button) } catch (_: Exception) {
-            try { wm.removeView(button) } catch (_: Exception) {}
-        }
-        try { wm.removeViewImmediate(aimView) } catch (_: Exception) {
-            try { wm.removeView(aimView) } catch (_: Exception) {}
+        listOf(toggleBtn, brHandle, tlHandle, pocketHandle, targetHandle, strikerHandle, aimView).forEach { v ->
+            try {
+                wm.removeViewImmediate(v)
+            } catch (_: Exception) {
+                try { wm.removeView(v) } catch (_: Exception) {}
+            }
         }
         added = false
     }
 
-    fun setMode(m: AimOverlayView.Mode) {
-        mode = m
-        aimView.mode = m
-
-        val touchable = m != AimOverlayView.Mode.PLAY
-        aimParams.flags = if (touchable) {
-            aimParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        } else {
-            aimParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+    fun setControlState(newState: ControlState) {
+        if (state == ControlState.CALIBRATE_HANDLES && newState != ControlState.CALIBRATE_HANDLES) {
+            pushBoardHandles(save = true)
         }
-        aimParams.alpha = if (touchable) 1f else 0.8f
+        state = newState
 
-        button.text = when (m) {
-            AimOverlayView.Mode.AIM -> "AIM"
-            AimOverlayView.Mode.CALIBRATE -> "CAL"
-            AimOverlayView.Mode.PLAY -> "PLAY"
-        }
+        val showAim = newState == ControlState.AIM_HANDLES
+        val showCal = newState == ControlState.CALIBRATE_HANDLES
 
-        if (added) {
-            try { wm.updateViewLayout(aimView, aimParams) } catch (_: Exception) {}
-            try { wm.updateViewLayout(button, btnParams) } catch (_: Exception) {}
+        strikerHandle.visibility = if (showAim) View.VISIBLE else View.GONE
+        targetHandle.visibility = if (showAim) View.VISIBLE else View.GONE
+        pocketHandle.visibility = if (showAim) View.VISIBLE else View.GONE
+
+        tlHandle.visibility = if (showCal) View.VISIBLE else View.GONE
+        brHandle.visibility = if (showCal) View.VISIBLE else View.GONE
+
+        aimView.showBoardFrame = showCal
+        aimView.invalidate()
+
+        toggleBtn.text = when (newState) {
+            ControlState.AIM_HANDLES -> "AIM"
+            ControlState.CALIBRATE_HANDLES -> "CAL"
+            ControlState.HIDDEN -> "HIDE"
         }
     }
 
-    private fun toggleAimPlay() {
-        setMode(
-            if (mode == AimOverlayView.Mode.AIM) AimOverlayView.Mode.PLAY
-            else AimOverlayView.Mode.AIM
-        )
-    }
-
-    private fun toggleCalibrate() {
-        setMode(
-            if (mode == AimOverlayView.Mode.CALIBRATE) AimOverlayView.Mode.PLAY
-            else AimOverlayView.Mode.CALIBRATE
-        )
+    fun cycleControlState() {
+        val next = when (state) {
+            ControlState.AIM_HANDLES -> ControlState.CALIBRATE_HANDLES
+            ControlState.CALIBRATE_HANDLES -> ControlState.HIDDEN
+            ControlState.HIDDEN -> ControlState.AIM_HANDLES
+        }
+        setControlState(next)
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun setupButtonTouch() {
+    private fun setupHandleDrag(
+        view: View,
+        params: WindowManager.LayoutParams,
+        onMoved: () -> Unit
+    ) {
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+
+        view.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX
+                    downY = e.rawY
+                    startX = params.x
+                    startY = params.y
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    params.x = (startX + (e.rawX - downX).toInt()).coerceIn(0, dm.widthPixels - handleSize)
+                    params.y = (startY + (e.rawY - downY).toInt()).coerceIn(0, dm.heightPixels - handleSize)
+                    if (added) {
+                        try { wm.updateViewLayout(view, params) } catch (_: Exception) {}
+                    }
+                    onMoved()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (state == ControlState.CALIBRATE_HANDLES) {
+                        pushBoardHandles(save = true)
+                    }
+                }
+            }
+            true
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupToggleButton() {
         val slop = ViewConfiguration.get(context).scaledTouchSlop
         var downX = 0f
         var downY = 0f
@@ -164,7 +308,7 @@ class OverlayController(private val context: Context) {
         var startY = 0
         var moved = false
 
-        button.setOnTouchListener { _, e ->
+        toggleBtn.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX
@@ -181,18 +325,13 @@ class OverlayController(private val context: Context) {
                         btnParams.x = startX + dx.toInt()
                         btnParams.y = startY + dy.toInt()
                         if (added) {
-                            try { wm.updateViewLayout(button, btnParams) } catch (_: Exception) {}
+                            try { wm.updateViewLayout(toggleBtn, btnParams) } catch (_: Exception) {}
                         }
                     }
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
-                        val held = e.eventTime - e.downTime
-                        if (held >= ViewConfiguration.getLongPressTimeout()) {
-                            toggleCalibrate()
-                        } else {
-                            toggleAimPlay()
-                        }
+                        cycleControlState()
                     }
                 }
             }
