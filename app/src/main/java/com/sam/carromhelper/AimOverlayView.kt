@@ -448,7 +448,7 @@ class AimOverlayView(context: Context) : View(context) {
                 return had
             }
 
-            else -> return false  // ✅ إضافة else لإصلاح exhaustive when
+            else -> return false
         }
     }
 
